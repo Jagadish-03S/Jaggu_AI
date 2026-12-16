@@ -25,6 +25,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from browser.playwright_agent import navigate_and_read
+from computer.app_launcher import get_approved_app_names, open_approved_app
 from computer.input_controller import click_mouse, move_mouse, press_hotkey, type_text
 from computer.ocr_engine import extract_text
 from core.safety import safety_manager
@@ -94,6 +96,24 @@ class VisionWorker(QThread):
             self.vision_error.emit(str(exc))
 
 
+class BrowserWorker(QThread):
+    """Background thread for Playwright navigation."""
+
+    page_ready = Signal(str, str)  # title, snippet
+    page_error = Signal(str)
+
+    def __init__(self, target: str, parent=None) -> None:
+        super().__init__(parent)
+        self.target = target
+
+    def run(self) -> None:
+        try:
+            title, snippet = navigate_and_read(self.target, headless=False)
+            self.page_ready.emit(title, snippet)
+        except Exception as exc:
+            self.page_error.emit(str(exc))
+
+
 class MainWindow(QMainWindow):
     """Primary JAGGU AI desktop interface."""
 
@@ -105,6 +125,7 @@ class MainWindow(QMainWindow):
 
         self._ai_worker: AIWorker | None = None
         self._vision_worker: VisionWorker | None = None
+        self._browser_worker: BrowserWorker | None = None
         self._speech_worker: SpeechRecognitionWorker | None = None
         self._is_paused = False
         self._nav_buttons: list[QPushButton] = []
@@ -166,7 +187,7 @@ class MainWindow(QMainWindow):
 
         title = QLabel("JAGGU AI")
         title.setObjectName("BrandTitle")
-        subtitle = QLabel("DESKTOP AGENT • PHASE 3")
+        subtitle = QLabel("DESKTOP AGENT • PHASE 4")
         subtitle.setObjectName("BrandSubtitle")
         layout.addWidget(title)
         layout.addWidget(subtitle)
@@ -326,6 +347,39 @@ class MainWindow(QMainWindow):
         ctrl_layout.addWidget(self.capture_analyze_btn)
         layout.addWidget(ctrl_card)
 
+        # App & Browser Automation Card (Phase 4)
+        auto_card = QFrame()
+        auto_card.setObjectName("GlassCard")
+        auto_layout = QVBoxLayout(auto_card)
+        auto_layout.setContentsMargins(16, 16, 16, 16)
+        auto_layout.setSpacing(10)
+
+        auto_hdr = QLabel("Application & Browser Automation (Phase 4)")
+        auto_hdr.setStyleSheet("font-size: 14px; font-weight: 700; color: #F8FAFC;")
+        auto_layout.addWidget(auto_hdr)
+
+        app_row = QHBoxLayout()
+        self.app_combo = QComboBox()
+        self.app_combo.addItems(get_approved_app_names())
+        launch_btn = QPushButton("Launch Approved App")
+        launch_btn.setObjectName("ControlBtn")
+        launch_btn.clicked.connect(self._on_launch_app)
+        app_row.addWidget(self.app_combo, 1)
+        app_row.addWidget(launch_btn)
+        auto_layout.addLayout(app_row)
+
+        browser_row = QHBoxLayout()
+        self.browser_input = QLineEdit()
+        self.browser_input.setPlaceholderText("Enter URL or search query (e.g. https://example.com)...")
+        self.browser_btn = QPushButton("Open & Read Page")
+        self.browser_btn.setObjectName("SendBtn")
+        self.browser_btn.clicked.connect(self._on_browser_navigate)
+        browser_row.addWidget(self.browser_input, 1)
+        browser_row.addWidget(self.browser_btn)
+        auto_layout.addLayout(browser_row)
+
+        layout.addWidget(auto_card)
+
         self.active_window_lbl = QLabel("Active Window: —")
         self.active_window_lbl.setStyleSheet("color: #93C5FD; font-size: 12px; font-weight: 600;")
         layout.addWidget(self.active_window_lbl)
@@ -447,6 +501,39 @@ class MainWindow(QMainWindow):
         ctrl_layout.addLayout(kb_row)
 
         layout.addWidget(ctrl_card)
+
+        # App & Browser Automation Card (Phase 4)
+        auto_card = QFrame()
+        auto_card.setObjectName("GlassCard")
+        auto_layout = QVBoxLayout(auto_card)
+        auto_layout.setContentsMargins(16, 16, 16, 16)
+        auto_layout.setSpacing(10)
+
+        auto_hdr = QLabel("Application & Browser Automation (Phase 4)")
+        auto_hdr.setStyleSheet("font-size: 14px; font-weight: 700; color: #F8FAFC;")
+        auto_layout.addWidget(auto_hdr)
+
+        app_row = QHBoxLayout()
+        self.app_combo = QComboBox()
+        self.app_combo.addItems(get_approved_app_names())
+        launch_btn = QPushButton("Launch Approved App")
+        launch_btn.setObjectName("ControlBtn")
+        launch_btn.clicked.connect(self._on_launch_app)
+        app_row.addWidget(self.app_combo, 1)
+        app_row.addWidget(launch_btn)
+        auto_layout.addLayout(app_row)
+
+        browser_row = QHBoxLayout()
+        self.browser_input = QLineEdit()
+        self.browser_input.setPlaceholderText("Enter URL or search query (e.g. https://example.com)...")
+        self.browser_btn = QPushButton("Open & Read Page")
+        self.browser_btn.setObjectName("SendBtn")
+        self.browser_btn.clicked.connect(self._on_browser_navigate)
+        browser_row.addWidget(self.browser_input, 1)
+        browser_row.addWidget(self.browser_btn)
+        auto_layout.addLayout(browser_row)
+
+        layout.addWidget(auto_card)
 
         lbl = QLabel("Live Computer & Agent Activity")
         lbl.setStyleSheet("font-size: 15px; font-weight: 700;")
@@ -692,6 +779,37 @@ class MainWindow(QMainWindow):
             self._log_activity(msg)
         except Exception as exc:
             self._log_activity(f"Hotkey error: {exc}")
+
+    def _on_launch_app(self) -> None:
+        app_name = self.app_combo.currentText()
+        try:
+            msg = open_approved_app(app_name)
+            self._log_activity(msg)
+        except Exception as exc:
+            self._log_activity(f"App launch error: {exc}")
+
+    def _on_browser_navigate(self) -> None:
+        target = self.browser_input.text().strip()
+        if not target:
+            return
+        self.browser_btn.setEnabled(False)
+        self.status_badge.setText("BROWSING")
+        self._log_activity(f"Opening in Playwright: {target}")
+        self._browser_worker = BrowserWorker(target, parent=self)
+        self._browser_worker.page_ready.connect(self._on_browser_ready)
+        self._browser_worker.page_error.connect(self._on_browser_error)
+        self._browser_worker.start()
+
+    def _on_browser_ready(self, title: str, snippet: str) -> None:
+        self.browser_btn.setEnabled(True)
+        self.status_badge.setText("READY")
+        self._log_activity(f"Loaded page: {title}")
+        self._add_chat_message("JAGGU AI", f"Browser loaded: **{title}**\n\n{snippet[:500]}", is_user=False)
+
+    def _on_browser_error(self, err: str) -> None:
+        self.browser_btn.setEnabled(True)
+        self.status_badge.setText("READY")
+        self._log_activity(f"Browser error: {err}")
 
     def _run_vision(self, analyze: bool) -> None:
         if self._is_paused:
