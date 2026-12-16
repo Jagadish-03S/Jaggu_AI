@@ -147,6 +147,7 @@ class MainWindow(QMainWindow):
         )
         self._log_activity("Initialized JAGGU AI Phase 5 (SQLite Memory).")
         self._load_persisted_history()
+        self._check_api_connection()
 
     def _build_ui(self) -> None:
         root = QWidget()
@@ -217,9 +218,9 @@ class MainWindow(QMainWindow):
 
         layout.addStretch()
 
-        api_status = "API Key: Configured" if self.config.has_valid_api_key() else "API Key: Missing (.env)"
+        api_status = "API Checking..." if self.config.has_valid_api_key() else "API Disconnected"
         self.sidebar_api_lbl = QLabel(api_status)
-        self.sidebar_api_lbl.setStyleSheet("color: #64748B; font-size: 11px;")
+        self.sidebar_api_lbl.setStyleSheet("color: #64748B; font-size: 11px; font-weight: 600;")
         layout.addWidget(self.sidebar_api_lbl)
 
         return sidebar
@@ -882,11 +883,16 @@ class MainWindow(QMainWindow):
         self.memory.set_preference("voice_enabled", str(voice_enabled))
         self.ai_client.reload_config(self.config)
         self.tts_engine.set_rate(rate)
-        self.sidebar_api_lbl.setText(
-            "API Key: Configured" if self.config.has_valid_api_key() else "API Key: Missing (.env)"
-        )
+        self._check_api_connection()
         self._log_activity("Settings saved to .env.")
         self._add_chat_message("JAGGU AI", "Settings updated and saved.", is_user=False)
+
+    def _check_api_connection(self) -> None:
+        ok, status_text = self.ai_client.test_connection()
+        self.sidebar_api_lbl.setText(status_text)
+        color = "#34D399" if ok else "#FCA5A5"
+        self.sidebar_api_lbl.setStyleSheet(f"color: {color}; font-size: 11px; font-weight: 600;")
+        self._log_activity(status_text)
 
     def _load_persisted_history(self) -> None:
         for desc, created_at in self.memory.get_recent_tasks(limit=30):
