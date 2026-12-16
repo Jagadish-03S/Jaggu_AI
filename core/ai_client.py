@@ -40,6 +40,20 @@ class AIClient:
         """Reset conversation history while keeping the system prompt."""
         self.history = [{"role": "system", "content": SYSTEM_PROMPT}]
 
+    def test_connection(self) -> tuple[bool, str]:
+        """Verify OpenAI API connectivity and model availability without exposing the key."""
+        if not self._client:
+            return False, "API Disconnected (Missing .env key)"
+        try:
+            self._client.models.retrieve(self.config.openai_model)
+            return True, "API Connected"
+        except AuthenticationError:
+            return False, "API Disconnected (Invalid key)"
+        except APIConnectionError:
+            return False, "API Disconnected (Network error)"
+        except Exception as exc:
+            return False, f"API Disconnected ({type(exc).__name__})"
+
     def send_message(self, user_text: str) -> str:
         """Send a user message and return the assistant's reply."""
         text = user_text.strip()

@@ -40,6 +40,7 @@ from core.ai_client import AIClient
 from core.config import AppConfig, ENV_PATH
 from interface.theme import DARK_NAVY_QSS
 from interface.widgets import ChatBubble, VoiceWaveformWidget
+from memory.sqlite_store import MemoryStore
 from voice.speech_recognizer import SpeechRecognitionWorker
 from voice.tts_engine import TTSEngine
 
@@ -120,6 +121,7 @@ class MainWindow(QMainWindow):
     def __init__(self, config: AppConfig) -> None:
         super().__init__()
         self.config = config
+        self.memory = MemoryStore()
         self.ai_client = AIClient(config)
         self.tts_engine = TTSEngine(rate=config.voice_rate, volume=config.voice_volume)
 
@@ -143,7 +145,8 @@ class MainWindow(QMainWindow):
             "Type a message below or click Voice to speak.",
             is_user=False,
         )
-        self._log_activity("Initialized JAGGU AI Phase 1 (UI, Chat, Voice).")
+        self._log_activity("Initialized JAGGU AI Phase 5 (SQLite Memory).")
+        self._load_persisted_history()
 
     def _build_ui(self) -> None:
         root = QWidget()
@@ -187,7 +190,7 @@ class MainWindow(QMainWindow):
 
         title = QLabel("JAGGU AI")
         title.setObjectName("BrandTitle")
-        subtitle = QLabel("DESKTOP AGENT • PHASE 4")
+        subtitle = QLabel("DESKTOP AGENT • v1.0")
         subtitle.setObjectName("BrandSubtitle")
         layout.addWidget(title)
         layout.addWidget(subtitle)
@@ -653,6 +656,8 @@ class MainWindow(QMainWindow):
 
     def _send_prompt(self, text: str) -> None:
         self._add_chat_message("You", text, is_user=True)
+        self.memory.save_message("user", text)
+        self.memory.log_task(text)
         self.history_list.addItem(f"[{datetime.now().strftime('%H:%M')}] {text}")
         self._log_activity(f"Sent prompt to AI: {text[:60]}")
         self.status_badge.setText("THINKING")
@@ -666,6 +671,7 @@ class MainWindow(QMainWindow):
         self.send_btn.setEnabled(True)
         self.status_badge.setText("READY")
         self._add_chat_message("JAGGU AI", reply, is_user=False)
+        self.memory.save_message("assistant", reply)
         self._log_activity("Received AI response.")
         if self.config.voice_enabled and not self._is_paused:
             self.tts_engine.speak(reply)
@@ -872,6 +878,8 @@ class MainWindow(QMainWindow):
         )
 
         self.config = AppConfig.from_env()
+        self.memory.set_preference("openai_model", model)
+        self.memory.set_preference("voice_enabled", str(voice_enabled))
         self.ai_client.reload_config(self.config)
         self.tts_engine.set_rate(rate)
         self.sidebar_api_lbl.setText(
@@ -879,6 +887,10 @@ class MainWindow(QMainWindow):
         )
         self._log_activity("Settings saved to .env.")
         self._add_chat_message("JAGGU AI", "Settings updated and saved.", is_user=False)
+
+    def _load_persisted_history(self) -> None:
+        for desc, created_at in self.memory.get_recent_tasks(limit=30):
+            self.history_list.addItem(f"[{created_at[-8:]}] {desc}")
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self.tts_engine.shutdown()
